@@ -9,10 +9,13 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 
 - 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin (yüzde + voltaj) ve klavyelerin pilini okur
 - 💤 Fare uykudayken son okunan değeri ve ne zaman okunduğunu gösterir
+- 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
-- 🎨 Karanlık temalı, animasyonlu arayüz
+- 📌 Sağ altta tray ikonu: en düşük pil yüzdesini gösterir, üzerine gelince tüm cihazları listeler
+- 🎨 Karanlık temalı, animasyonlu arayüz; pencere kapatılınca tray'de çalışmaya devam eder
 - 🔄 Her 30 saniyede otomatik güncelleme
-- 📌 System tray desteği
+
+> **İpucu:** Windows 11 yeni tray ikonlarını `^` menüsüne saklar. İkonu görev çubuğunda kalıcı görmek için onu `^` menüsünden görev çubuğuna sürükleyin ya da *Ayarlar → Kişiselleştirme → Görev çubuğu → Diğer sistem tepsisi simgeleri* altında açın.
 
 ## 🚀 Kurulum
 
