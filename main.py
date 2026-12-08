@@ -10,46 +10,236 @@ import threading
 import webview
 from battery import get_all_devices
 
+HTML = r"""<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root {
+  --bg: #0d0d1a; --card: #161628; --card-hover: #1c1c35;
+  --border: #2a2a4a; --text: #e8e8f0; --text-dim: #8888aa;
+  --accent: #7c5cfc; --accent-glow: rgba(124,92,252,0.3);
+  --green: #4ade80; --yellow: #fbbf24; --orange: #fb923c;
+  --red: #f87171; --pink: #f472b6;
+}
+body {
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--bg); color: var(--text);
+  min-height: 100vh; overflow-x: hidden;
+  user-select: none; -webkit-user-select: none;
+}
+.app { padding: 20px; max-width: 420px; margin: 0 auto; }
+.header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+}
+.header-left { display: flex; align-items: center; gap: 12px; }
+.logo {
+  width: 40px; height: 40px;
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  border-radius: 12px; display: flex; align-items: center; justify-content: center;
+  font-size: 20px; box-shadow: 0 4px 15px var(--accent-glow);
+}
+.header h1 {
+  font-size: 20px; font-weight: 800;
+  background: linear-gradient(135deg, var(--text), var(--accent));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+}
+.header h1 span { font-weight: 600; opacity: 0.7; }
+.refresh-btn {
+  width: 36px; height: 36px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--card);
+  color: var(--text-dim); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.3s; font-size: 16px;
+}
+.refresh-btn:hover { background: var(--card-hover); color: var(--accent); border-color: var(--accent); }
+.refresh-btn.spinning svg { animation: spin 0.8s ease-in-out; }
+@keyframes spin { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+.devices { display: flex; flex-direction: column; gap: 12px; }
+.device-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+  padding: 18px; transition: all 0.3s cubic-bezier(0.4,0,0.2,1);
+  animation: slideIn 0.4s ease-out backwards;
+}
+.device-card:hover { background: var(--card-hover); transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,0.3); }
+@keyframes slideIn { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+.device-top { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.device-icon {
+  width: 48px; height: 48px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center; font-size: 24px; flex-shrink: 0;
+}
+.device-icon.mouse { background: linear-gradient(135deg,#1e1b4b,#312e81); }
+.device-icon.keyboard { background: linear-gradient(135deg,#1a2e05,#365314); }
+.device-icon.headset { background: linear-gradient(135deg,#2d1b3e,#581c87); }
+.device-icon.gamepad { background: linear-gradient(135deg,#1b2838,#1e3a5f); }
+.device-icon.peripheral { background: linear-gradient(135deg,#1f1f1f,#333); }
+.device-info { flex: 1; min-width: 0; }
+.device-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device-type { font-size: 12px; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+.battery-pct { font-size: 28px; font-weight: 800; text-align: right; min-width: 70px; line-height: 1; }
+.battery-pct .pct-sign { font-size: 14px; font-weight: 600; opacity: 0.6; }
+.battery-pct.na { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+.battery-bar-container { position: relative; height: 8px; background: rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; }
+.battery-bar { height: 100%; border-radius: 4px; transition: width 1s cubic-bezier(0.4,0,0.2,1); position: relative; }
+.battery-bar::after {
+  content:''; position:absolute; top:0; left:0; right:0; bottom:0;
+  background: linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.15) 50%,transparent 100%);
+  animation: shimmer 2s ease-in-out infinite;
+}
+@keyframes shimmer { 0%,100%{transform:translateX(-100%)} 50%{transform:translateX(100%)} }
+.battery-bar.green { background: linear-gradient(90deg,#22c55e,var(--green)); }
+.battery-bar.yellow { background: linear-gradient(90deg,#eab308,var(--yellow)); }
+.battery-bar.orange { background: linear-gradient(90deg,#ea580c,var(--orange)); }
+.battery-bar.red { background: linear-gradient(90deg,#dc2626,var(--red)); }
+.battery-bar.na { background: rgba(255,255,255,0.08); width: 100% !important; }
+.battery-bar.na::after { display: none; }
+.status-dot { width:8px; height:8px; border-radius:50%; background:var(--green); display:inline-block; margin-right:6px; animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+.empty-state { text-align: center; padding: 60px 20px; animation: fadeIn 0.5s ease-out; }
+@keyframes fadeIn { from{opacity:0} to{opacity:1} }
+.empty-icon { font-size: 56px; margin-bottom: 16px; opacity: 0.6; }
+.empty-state h2 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+.empty-state p { font-size: 14px; color: var(--text-dim); line-height: 1.6; }
+.footer { text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.footer p { font-size: 11px; color: var(--text-dim); opacity: 0.6; }
+.loading { display:flex; align-items:center; justify-content:center; padding:60px 20px; gap:8px; }
+.loading-dot { width:10px; height:10px; border-radius:50%; background:var(--accent); animation: bounce 1.4s ease-in-out infinite; }
+.loading-dot:nth-child(2) { animation-delay:0.16s; }
+.loading-dot:nth-child(3) { animation-delay:0.32s; }
+@keyframes bounce { 0%,80%,100%{transform:scale(0.6);opacity:0.4} 40%{transform:scale(1);opacity:1} }
+.connected-badge { display:inline-flex; align-items:center; font-size:11px; color:var(--green); font-weight:600; }
+::-webkit-scrollbar { width:6px; }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
+.low-battery { border-color: var(--red) !important; box-shadow: 0 0 20px rgba(248,113,113,0.1); }
+.device-count { font-size:12px; color:var(--text-dim); font-weight:600; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="header-left">
+      <div class="logo">&#x1F50B;</div>
+      <div>
+        <h1>Battery<span>Buddy</span></h1>
+        <div class="device-count" id="deviceCount"></div>
+      </div>
+    </div>
+    <button class="refresh-btn" onclick="refreshDevices()" id="refreshBtn" title="Yenile">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M1 1v5h5"/><path d="M3.5 10a5 5 0 1 0 1-5.5L1 6"/>
+      </svg>
+    </button>
+  </div>
+  <div id="content">
+    <div class="loading">
+      <div class="loading-dot"></div>
+      <div class="loading-dot"></div>
+      <div class="loading-dot"></div>
+    </div>
+  </div>
+  <div class="footer">
+    <p>BatteryBuddy &#x2022; Her 30 saniyede otomatik g&#252;ncellenir</p>
+  </div>
+</div>
+<script>
+const ICONS = {mouse:'\u{1F5B1}️', keyboard:'⌨️', headset:'\u{1F3A7}', gamepad:'\u{1F3AE}', peripheral:'\u{1F50C}'};
+const TYPE_LABELS = {mouse:'Fare', keyboard:'Klavye', headset:'Kulaklık', gamepad:'Oyun Kolu', peripheral:'Çevre Birimi'};
+
+function getBatteryColor(l) {
+  if(l===null||l===undefined) return 'na';
+  if(l>60) return 'green'; if(l>35) return 'yellow'; if(l>15) return 'orange'; return 'red';
+}
+function getBatteryTextColor(l) {
+  if(l===null||l===undefined) return 'var(--text-dim)';
+  if(l>60) return 'var(--green)'; if(l>35) return 'var(--yellow)'; if(l>15) return 'var(--orange)'; return 'var(--red)';
+}
+function escapeHtml(t) { const d=document.createElement('div'); d.textContent=t; return d.innerHTML; }
+
+function renderDevices(devices) {
+  const content = document.getElementById('content');
+  const count = document.getElementById('deviceCount');
+  if (!devices || devices.length === 0) {
+    count.textContent = '';
+    content.innerHTML = '<div class="empty-state"><div class="empty-icon">\u{1F50D}</div><h2>Cihaz Bulunamadı</h2><p>Kablosuz cihazlarınız bağlı olduğunda<br>burada görünecekler.</p></div>';
+    return;
+  }
+  count.textContent = devices.length + ' cihaz bağlı';
+  let html = '<div class="devices">';
+  devices.forEach((d, i) => {
+    const icon = ICONS[d.device_type] || ICONS.peripheral;
+    const typeLabel = TYPE_LABELS[d.device_type] || TYPE_LABELS.peripheral;
+    const color = getBatteryColor(d.battery_level);
+    const textColor = getBatteryTextColor(d.battery_level);
+    const isLow = d.battery_level !== null && d.battery_level <= 15;
+    const pct = d.battery_level !== null
+      ? '<span style="color:'+textColor+'">'+d.battery_level+'<span class="pct-sign">%</span></span>'
+      : '<span class="na">Pil bilgisi yok</span>';
+    const barW = d.battery_level !== null ? d.battery_level : 0;
+    html += '<div class="device-card'+(isLow?' low-battery':'')+'" style="animation-delay:'+i*0.08+'s">'
+      + '<div class="device-top">'
+      + '<div class="device-icon '+d.device_type+'">'+icon+'</div>'
+      + '<div class="device-info"><div class="device-name">'+escapeHtml(d.name)+'</div>'
+      + '<div class="device-type"><span class="connected-badge"><span class="status-dot"></span>'+typeLabel+'</span></div></div>'
+      + '<div class="battery-pct">'+pct+'</div></div>'
+      + '<div class="battery-bar-container"><div class="battery-bar '+color+'" style="width:'+barW+'%"></div></div></div>';
+  });
+  html += '</div>';
+  content.innerHTML = html;
+}
+
+async function refreshDevices() {
+  const btn = document.getElementById('refreshBtn');
+  btn.classList.add('spinning');
+  setTimeout(() => btn.classList.remove('spinning'), 800);
+  try {
+    const devices = await window.pywebview.api.get_devices();
+    renderDevices(devices);
+  } catch(e) {
+    document.getElementById('content').innerHTML =
+      '<div class="empty-state"><div class="empty-icon">⚠️</div><h2>Hata</h2><p>'+escapeHtml(String(e))+'</p></div>';
+  }
+}
+
+window.addEventListener('pywebviewready', () => {
+  refreshDevices();
+  setInterval(refreshDevices, 30000);
+});
+
+// Fallback if pywebviewready doesn't fire within 3s
+setTimeout(() => {
+  if (window.pywebview && window.pywebview.api) {
+    refreshDevices();
+  }
+}, 3000);
+</script>
+</body>
+</html>"""
+
 
 class BatteryAPI:
-    """Exposes battery data to the JavaScript frontend."""
-
     def get_devices(self):
-        devices = get_all_devices()
-        return [d.to_dict() for d in devices]
-
-
-def get_resource_path(filename):
-    if getattr(sys, "frozen", False):
-        base = sys._MEIPASS
-    else:
-        base = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base, filename)
+        try:
+            devices = get_all_devices()
+            return [d.to_dict() for d in devices]
+        except Exception as e:
+            return []
 
 
 def create_tray_icon(window):
     try:
         import pystray
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
     except ImportError:
-        return
+        return None
 
-    def create_icon_image():
-        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle(
-            [8, 16, 56, 48], radius=6,
-            fill=(124, 92, 252), outline=(200, 180, 255), width=2,
-        )
-        draw.rounded_rectangle(
-            [56, 24, 60, 40], radius=2,
-            fill=(124, 92, 252),
-        )
-        draw.rounded_rectangle(
-            [14, 22, 38, 42], radius=3,
-            fill=(74, 222, 128),
-        )
-        return img
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([8, 16, 56, 48], radius=6, fill=(124, 92, 252), outline=(200, 180, 255), width=2)
+    draw.rounded_rectangle([56, 24, 60, 40], radius=2, fill=(124, 92, 252))
+    draw.rounded_rectangle([14, 22, 38, 42], radius=3, fill=(74, 222, 128))
 
     def on_show(icon, item):
         window.show()
@@ -60,35 +250,22 @@ def create_tray_icon(window):
         window.destroy()
 
     icon = pystray.Icon(
-        "BatteryBuddy",
-        create_icon_image(),
-        "BatteryBuddy",
+        "BatteryBuddy", img, "BatteryBuddy",
         menu=pystray.Menu(
-            pystray.MenuItem("Göster", on_show, default=True),
+            pystray.MenuItem("Goster", on_show, default=True),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Çıkış", on_quit),
+            pystray.MenuItem("Cikis", on_quit),
         ),
     )
-
-    def run_tray():
-        icon.run()
-
-    tray_thread = threading.Thread(target=run_tray, daemon=True)
-    tray_thread.start()
+    threading.Thread(target=icon.run, daemon=True).start()
     return icon
-
-
-def on_closing():
-    return False
 
 
 def main():
     api = BatteryAPI()
-    html_path = get_resource_path("ui.html")
-
     window = webview.create_window(
         "BatteryBuddy",
-        url=html_path,
+        html=HTML,
         js_api=api,
         width=420,
         height=560,
@@ -102,14 +279,19 @@ def main():
 
     def on_shown():
         nonlocal tray_icon
-        tray_icon = create_tray_icon(window)
+        try:
+            tray_icon = create_tray_icon(window)
+        except Exception:
+            pass
 
     window.events.shown += on_shown
-
     webview.start(debug=False)
 
     if tray_icon:
-        tray_icon.stop()
+        try:
+            tray_icon.stop()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
