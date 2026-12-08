@@ -78,9 +78,18 @@ body {
 .device-info { flex: 1; min-width: 0; }
 .device-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .device-type { font-size: 12px; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
-.battery-pct { font-size: 28px; font-weight: 800; text-align: right; min-width: 70px; line-height: 1; }
+.battery-pct { font-size: 28px; font-weight: 800; text-align: right; line-height: 1; flex-shrink: 0; }
 .battery-pct .pct-sign { font-size: 14px; font-weight: 600; opacity: 0.6; }
-.battery-pct.na { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+.battery-pct.stale { opacity: 0.55; }
+.pill {
+  font-size: 11px; font-weight: 700; color: var(--text-dim);
+  background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+  padding: 5px 10px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
+}
+.card-foot { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--text-dim); font-weight: 600; }
+.unsupported { opacity: 0.6; }
+.unsupported .battery-bar-container { display: none; }
+.unsupported .device-top { margin-bottom: 0; }
 .battery-bar-container { position: relative; height: 8px; background: rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; }
 .battery-bar { height: 100%; border-radius: 4px; transition: width 1s cubic-bezier(0.4,0,0.2,1); position: relative; }
 .battery-bar::after {
@@ -157,6 +166,13 @@ function getBatteryTextColor(l) {
   if(l>60) return 'var(--green)'; if(l>35) return 'var(--yellow)'; if(l>15) return 'var(--orange)'; return 'var(--red)';
 }
 function escapeHtml(t) { const d=document.createElement('div'); d.textContent=t; return d.innerHTML; }
+function ago(ts) {
+  const s = Math.max(0, Math.round(Date.now()/1000 - ts));
+  if (s < 60) return 'az önce';
+  if (s < 3600) return Math.round(s/60) + ' dk önce';
+  if (s < 86400) return Math.round(s/3600) + ' sa önce';
+  return Math.round(s/86400) + ' gün önce';
+}
 
 function renderDevices(devices) {
   const content = document.getElementById('content');
@@ -171,20 +187,33 @@ function renderDevices(devices) {
   devices.forEach((d, i) => {
     const icon = ICONS[d.device_type] || ICONS.peripheral;
     const typeLabel = TYPE_LABELS[d.device_type] || TYPE_LABELS.peripheral;
+    const has = d.battery_level !== null;
     const color = getBatteryColor(d.battery_level);
     const textColor = getBatteryTextColor(d.battery_level);
-    const isLow = d.battery_level !== null && d.battery_level <= 15;
-    const pct = d.battery_level !== null
-      ? '<span style="color:'+textColor+'">'+d.battery_level+'<span class="pct-sign">%</span></span>'
-      : '<span class="na">Pil bilgisi yok</span>';
-    const barW = d.battery_level !== null ? d.battery_level : 0;
-    html += '<div class="device-card'+(isLow?' low-battery':'')+'" style="animation-delay:'+i*0.08+'s">'
+    const isLow = has && d.battery_level <= 15;
+
+    let right, foot = '';
+    if (has) {
+      right = '<div class="battery-pct'+(d.status==='sleeping'?' stale':'')+'"><span style="color:'+textColor+'">'
+        + d.battery_level+'<span class="pct-sign">%</span></span></div>';
+      const left = d.status === 'sleeping' ? '\u{1F4A4} Uykuda · son okuma ' + ago(d.last_seen) : 'Canlı';
+      const volts = d.millivolts ? (d.millivolts / 1000).toFixed(2) + ' V' : '';
+      foot = '<div class="card-foot"><span>'+left+'</span><span>'+volts+'</span></div>';
+    } else if (d.status === 'sleeping') {
+      right = '<span class="pill">\u{1F4A4} Oynat, uyansın</span>';
+    } else {
+      right = '<span class="pill">Pil okunamıyor</span>';
+    }
+
+    const cls = 'device-card' + (isLow?' low-battery':'') + (d.status==='unsupported'?' unsupported':'');
+    html += '<div class="'+cls+'" style="animation-delay:'+i*0.08+'s">'
       + '<div class="device-top">'
       + '<div class="device-icon '+d.device_type+'">'+icon+'</div>'
-      + '<div class="device-info"><div class="device-name">'+escapeHtml(d.name)+'</div>'
+      + '<div class="device-info"><div class="device-name" title="'+escapeHtml(d.name)+'">'+escapeHtml(d.name)+'</div>'
       + '<div class="device-type"><span class="connected-badge"><span class="status-dot"></span>'+typeLabel+'</span></div></div>'
-      + '<div class="battery-pct">'+pct+'</div></div>'
-      + '<div class="battery-bar-container"><div class="battery-bar '+color+'" style="width:'+barW+'%"></div></div></div>';
+      + right + '</div>'
+      + '<div class="battery-bar-container"><div class="battery-bar '+color+'" style="width:'+(has?d.battery_level:0)+'%"></div></div>'
+      + foot + '</div>';
   });
   html += '</div>';
   content.innerHTML = html;
