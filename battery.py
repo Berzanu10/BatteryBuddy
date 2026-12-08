@@ -1,13 +1,38 @@
 """
-Battery level detection for Windows wireless devices.
-Uses Windows PnP API via PowerShell to read device battery levels.
+Wireless device discovery and battery reading for Windows.
+
+Devices are discovered through hidapi. Battery comes from:
+  - vendor protocols we know (Compx 2.4GHz mice, see compx.py)
+  - Windows' DEVPKEY_Device_BatteryLevel (mostly Bluetooth LE devices)
+Readings are cached on disk so a sleeping mouse still shows its last value.
 """
 
-import subprocess
 import json
+import os
 import re
-from dataclasses import dataclass, asdict
-from typing import List, Optional
+import subprocess
+import threading
+import time
+from dataclasses import asdict, dataclass
+from typing import Dict, List, Optional
+
+import hid
+
+import compx
+
+CACHE_PATH = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BatteryBuddy", "cache.json"
+)
+
+WIRELESS_HINTS = ("2.4", "wireless", "receiver", "dongle", "hyperspeed",
+                  "lightspeed", "slipstream", "bluetooth")
+HEADSET_HINTS = ("headset", "headphone", "barracuda", "kraken", "blackshark",
+                 "arctis", "cloud", "audio", "nari")
+GENERIC_NAMES = ("wireless receiver", "usb receiver", "receiver", "2.4g", "dongle")
+TYPE_TR = {"mouse": "Fare", "keyboard": "Klavye", "headset": "Kulaklık",
+           "gamepad": "Oyun Kolu", "peripheral": "Cihaz"}
+
+_lock = threading.Lock()
 
 
 @dataclass
@@ -15,7 +40,9 @@ class DeviceInfo:
     name: str
     device_type: str
     battery_level: Optional[int]
-    is_connected: bool
+    status: str  # "ok" | "sleeping" | "unsupported"
+    millivolts: Optional[int]
+    last_seen: Optional[float]
     vendor_id: str
     product_id: str
 
@@ -23,205 +50,162 @@ class DeviceInfo:
         return asdict(self)
 
 
-VENDOR_NAMES = {
-    "046D": "Logitech",
-    "1532": "Razer",
-    "1038": "SteelSeries",
-    "1B1C": "Corsair",
-    "0951": "HyperX",
-    "28DE": "Valve",
-    "054C": "Sony",
-    "045E": "Microsoft",
-    "2DC8": "8BitDo",
-    "3554": "Redragon",
-    "1A34": "CHERRY",
-}
-
-TYPE_KEYWORDS = {
-    "mouse": ["mouse", "fare", "maus", "deathadder", "viper", "basilisk", "g pro", "g502", "g305", "orochi"],
-    "keyboard": ["keyboard", "klavye", "tastatur", "huntsman", "blackwidow", "k95", "g915", "ducky"],
-    "headset": ["headset", "headphone", "kulakl", "audio", "barracuda", "kraken", "blackshark", "arctis"],
-    "gamepad": ["gamepad", "controller", "joystick", "oyun kolu", "xbox", "dualsense"],
-}
+def _load_cache() -> Dict[str, dict]:
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
-def classify_device_type(name: str, device_class: str) -> str:
-    name_lower = name.lower()
-    for dtype, keywords in TYPE_KEYWORDS.items():
-        for kw in keywords:
-            if kw in name_lower:
-                return dtype
-    class_lower = device_class.lower()
-    if "mouse" in class_lower:
-        return "mouse"
-    if "keyboard" in class_lower:
-        return "keyboard"
+def _save_cache(cache: Dict[str, dict]) -> None:
+    try:
+        os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+        with open(CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+    except OSError:
+        pass
+
+
+def _classify(name: str, usages: set, iface0_usages: set) -> str:
+    lower = name.lower()
+    if any(h in lower for h in HEADSET_HINTS):
+        return "headset"
+    for pool in (iface0_usages, usages):
+        if (0x01, 0x02) in pool:
+            return "mouse"
+        if (0x01, 0x06) in pool:
+            return "keyboard"
+        if (0x01, 0x04) in pool or (0x01, 0x05) in pool:
+            return "gamepad"
     return "peripheral"
 
 
-def get_friendly_name(name: str, vid: str, pid: str) -> str:
-    vendor = VENDOR_NAMES.get(vid.upper(), "")
-    generic_names = [
-        "hid uyumlu", "hid-compliant", "usb giriş", "usb input",
-        "hid uyumlu fare", "hid uyumlu satıcı", "hid klavye",
-        "hid keyboard", "hid-compliant mouse",
-    ]
-    is_generic = any(g in name.lower() for g in generic_names)
-    if is_generic and vendor:
-        dtype = classify_device_type(name, "")
-        type_names = {
-            "mouse": "Mouse",
-            "keyboard": "Keyboard",
-            "headset": "Headset",
-            "gamepad": "Gamepad",
-            "peripheral": "Device",
-        }
-        return f"{vendor} {type_names.get(dtype, 'Device')}"
-    if vendor and vendor.lower() not in name.lower():
-        return f"{vendor} {name}"
+def _clean_name(raw: str, dtype: str) -> str:
+    name = re.sub(r"[_ ]?2\.4G$", "", raw.strip(), flags=re.IGNORECASE).strip()
+    if not name or name.lower() in GENERIC_NAMES or name.lower().startswith("2.4g"):
+        return f"Kablosuz {TYPE_TR[dtype]}"
     return name
 
 
-PS_SCRIPT = r"""
-$results = @()
-$seen = @{}
-$allDevs = Get-PnpDevice -PresentOnly | Where-Object {
-    $_.Status -eq 'OK' -and
-    ($_.Class -eq 'Mouse' -or $_.Class -eq 'Keyboard' -or $_.Class -eq 'HIDClass' -or $_.Class -eq 'Bluetooth') -and
-    $_.InstanceId -match 'HID\\VID_|BTHLE'
-}
-$batteryCache = @{}
-foreach ($d in $allDevs) {
-    try {
-        $bp = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction Stop
-        if ($bp.Data -ne $null -and $bp.Type -ne 'Empty') {
-            $devVid = ''; $devPid = ''
-            if ($d.InstanceId -match 'VID_([0-9A-Fa-f]{4})') { $devVid = $Matches[1] }
-            if ($d.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $devPid = $Matches[1] }
-            $batteryCache["$devVid`:$devPid"] = [int]$bp.Data
-        }
-    } catch {}
-}
-foreach ($d in $allDevs) {
-    $devVid = ''; $devPid = ''
-    if ($d.InstanceId -match 'VID_([0-9A-Fa-f]{4})') { $devVid = $Matches[1] }
-    if ($d.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $devPid = $Matches[1] }
-    if ($devVid -eq '' -or $devPid -eq '') { continue }
-    $key = "$devVid`:$devPid`:$($d.Class)"
-    if ($seen.ContainsKey($key)) { continue }
-    $seen[$key] = $true
-    $battery = $batteryCache["$devVid`:$devPid"]
-    $results += @{
-        Name = $d.FriendlyName
-        Battery = $battery
-        Class = $d.Class
-        VID = $devVid.ToUpper()
-        PID = $devPid.ToUpper()
+def _hid_devices() -> List[dict]:
+    grouped: Dict[tuple, dict] = {}
+    for d in hid.enumerate():
+        key = (d["vendor_id"], d["product_id"])
+        g = grouped.setdefault(key, {"name": "", "usages": set(), "iface0": set()})
+        if d["product_string"] and not g["name"]:
+            g["name"] = d["product_string"]
+        usage = (d["usage_page"], d["usage"])
+        g["usages"].add(usage)
+        if d["interface_number"] in (0, -1):
+            g["iface0"].add(usage)
+
+    compx_paths = compx.find_paths()
+    result = []
+    for (vid, pid), g in grouped.items():
+        name = g["name"]
+        if "update" in name.lower():
+            continue
+        if not any(page < 0xFF00 for page, _ in g["usages"]):
+            continue
+        is_compx = vid == compx.COMPX_VID
+        if not (is_compx or any(h in name.lower() for h in WIRELESS_HINTS)):
+            continue
+        dtype = _classify(name, g["usages"], g["iface0"])
+        result.append({
+            "vid": vid, "pid": pid, "type": dtype,
+            "name": _clean_name(name, dtype),
+            "compx_path": compx_paths.get(pid) if is_compx else None,
+        })
+    return result
+
+
+PNP_SCRIPT = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$out = @()
+Get-PnpDevice -PresentOnly -Class Bluetooth,HIDClass,AudioEndpoint -ErrorAction SilentlyContinue |
+  Where-Object { $_.Status -eq 'OK' } | ForEach-Object {
+    $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue
+    if ($p -and $p.Type -ne 'Empty' -and $p.Data -ne $null) {
+      $out += @{ Name = $_.FriendlyName; Battery = [int]$p.Data }
     }
-}
-$results | ConvertTo-Json -Depth 3 -Compress
+  }
+$out | ConvertTo-Json -Compress
 """
 
 
-def scan_devices() -> List[DeviceInfo]:
+def _pnp_battery_devices() -> List[dict]:
     try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + PS_SCRIPT],
-            capture_output=True, text=True, timeout=15,
-            encoding="utf-8", errors="replace",
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", PNP_SCRIPT],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=20,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        raw = result.stdout.strip() if result.stdout else ""
-        if not raw:
-            return []
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            data = [data]
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, OSError):
+        data = json.loads(r.stdout.strip() or "[]")
+    except (subprocess.TimeoutExpired, ValueError, OSError):
         return []
-
-    grouped: dict[str, list] = {}
-    for item in data:
-        vid = item.get("VID", "")
-        pid = item.get("PID", "")
-        key = f"{vid}:{pid}"
-        grouped.setdefault(key, []).append(item)
-
-    devices = []
-    for key, items in grouped.items():
-        typed = [i for i in items if i.get("Class") in ("Mouse", "Keyboard")]
-        best = typed[0] if typed else items[0]
-
-        vid = best.get("VID", "")
-        pid = best.get("PID", "")
-        raw_name = best.get("Name", "Unknown Device")
-        device_class = best.get("Class", "")
-        battery = best.get("Battery")
-        if battery is None:
-            for i in items:
-                if i.get("Battery") is not None:
-                    battery = i["Battery"]
-                    break
-
-        friendly = get_friendly_name(raw_name, vid, pid)
-        dtype = classify_device_type(raw_name, device_class)
-
-        devices.append(DeviceInfo(
-            name=friendly,
-            device_type=dtype,
-            battery_level=int(battery) if battery is not None else None,
-            is_connected=True,
-            vendor_id=vid,
-            product_id=pid,
-        ))
-
-    return devices
+    return [data] if isinstance(data, dict) else data
 
 
-def _merge_hid_battery(devices: List[DeviceInfo]) -> List[DeviceInfo]:
-    try:
-        from razer import scan_razer_devices, RAZER_VID
-    except ImportError:
-        return devices
+PNP_INTERVAL = 120
+_pnp_state = {"result": [], "ts": 0.0, "running": False}
 
-    razer_devs = scan_razer_devices()
-    razer_map = {}
-    for rd in razer_devs:
-        key = f"{rd['vendor_id']}:{rd['product_id']}"
-        razer_map[key] = rd
 
-    for dev in devices:
-        key = f"{dev.vendor_id}:{dev.product_id}"
-        if key in razer_map:
-            rd = razer_map.pop(key)
-            if rd["battery_level"] is not None:
-                dev.battery_level = rd["battery_level"]
-            if rd["name"] and "Device" not in rd["name"]:
-                dev.name = rd["name"]
+def _refresh_pnp() -> None:
+    result = _pnp_battery_devices()
+    _pnp_state.update(result=result, ts=time.time(), running=False)
 
-    for rd in razer_map.values():
-        devices.append(DeviceInfo(
-            name=rd["name"],
-            device_type=rd["device_type"],
-            battery_level=rd["battery_level"],
-            is_connected=True,
-            vendor_id=rd["vendor_id"],
-            product_id=rd["product_id"],
-        ))
 
-    return devices
+def _pnp_cached() -> List[dict]:
+    if not _pnp_state["running"] and time.time() - _pnp_state["ts"] > PNP_INTERVAL:
+        _pnp_state["running"] = True
+        threading.Thread(target=_refresh_pnp, daemon=True).start()
+    return _pnp_state["result"]
 
 
 def get_all_devices() -> List[DeviceInfo]:
-    devices = scan_devices()
-    devices = _merge_hid_battery(devices)
+    with _lock:
+        cache = _load_cache()
+        devices = []
+
+        for d in _hid_devices():
+            key = f"{d['vid']:04X}:{d['pid']:04X}"
+            level = mv = seen = None
+            status = "unsupported"
+
+            if d["compx_path"] and compx.supports_battery(d["compx_path"]):
+                reading = compx.read_battery(d["compx_path"])
+                if reading:
+                    cache[key] = {**reading, "ts": time.time()}
+                    status = "ok"
+                else:
+                    status = "sleeping"
+                cached = cache.get(key)
+                if cached:
+                    level, mv, seen = cached["percent"], cached["millivolts"], cached["ts"]
+
+            devices.append(DeviceInfo(
+                name=d["name"], device_type=d["type"], battery_level=level,
+                status=status, millivolts=mv, last_seen=seen,
+                vendor_id=f"{d['vid']:04X}", product_id=f"{d['pid']:04X}",
+            ))
+
+        for p in _pnp_cached():
+            name = p.get("Name") or "Bluetooth Cihaz"
+            devices.append(DeviceInfo(
+                name=name, device_type=_classify(name, set(), set()),
+                battery_level=p.get("Battery"), status="ok", millivolts=None,
+                last_seen=time.time(), vendor_id="", product_id="",
+            ))
+
+        _save_cache(cache)
+
+    order = {"ok": 0, "sleeping": 1, "unsupported": 2}
+    devices.sort(key=lambda x: (order[x.status], x.name))
     return devices
 
 
 if __name__ == "__main__":
-    devs = get_all_devices()
-    for d in devs:
-        print(f"{d.name} ({d.device_type}) - Battery: {d.battery_level}%"
-              if d.battery_level is not None
-              else f"{d.name} ({d.device_type}) - Battery: N/A")
+    for d in get_all_devices():
+        extra = f" {d.millivolts} mV" if d.millivolts else ""
+        print(f"{d.name} ({d.device_type}) [{d.status}] battery={d.battery_level}{extra}")
