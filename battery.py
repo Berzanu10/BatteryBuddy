@@ -173,10 +173,13 @@ def get_all_devices() -> List[DeviceInfo]:
             level = mv = seen = None
             status = "unsupported"
 
-            if d["compx_path"] and compx.supports_battery(d["compx_path"]):
-                reading = compx.read_battery(d["compx_path"])
-                if reading:
+            reading = compx.read_battery(d["compx_path"]) if d["compx_path"] else None
+            if reading is not None:
+                cached = cache.get(key)
+                if "percent" in reading:
                     cache[key] = {**reading, "ts": time.time()}
+                    status = "ok"
+                elif reading.get("busy") and cached:
                     status = "ok"
                 else:
                     status = "sleeping"
