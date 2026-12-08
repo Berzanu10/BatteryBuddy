@@ -7,7 +7,7 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 
 ## ✨ Özellikler
 
-- 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin pilini gerçek zamanlı okur (yüzde + voltaj)
+- 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin (yüzde + voltaj) ve klavyelerin pilini okur
 - 💤 Fare uykudayken son okunan değeri ve ne zaman okunduğunu gösterir
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
 - 🎨 Karanlık temalı, animasyonlu arayüz
@@ -38,11 +38,11 @@ pythonw BatteryBuddy.pyw
 
 Cihazlar `hidapi` ile bulunur; isimler ve türler (fare, klavye, kulaklık) cihazın kendi HID tanımlayıcılarından okunur.
 
-**Compx fareler (VID `3554`):** Birçok markanın 2.4GHz faresi Compx alıcı kullanır. Alıcının üretici arayüzüne (usage page `0xFF02`, rapor ID `0x08`) salt okunur bir pil sorgusu gönderilir; fare uyanıksa yüzde ve milivolt olarak yanıt verir. Detaylar [`compx.py`](compx.py) dosyasında.
+**Compx alıcılar (VID `3554`):** Birçok markanın 2.4GHz faresi ve klavyesi Compx alıcı kullanır. Alıcının üretici arayüzüne (usage page `0xFF02`) salt okunur bir pil sorgusu gönderilir: fareler için rapor `0x08` (yüzde + milivolt), klavyeler için rapor `0x13` (yüzde). Klavyede tuş basılıyken sorgu atlanır. Detaylar [`compx.py`](compx.py) dosyasında.
 
 **Bluetooth cihazlar:** Windows'un `DEVPKEY_Device_BatteryLevel` özelliği arka planda okunur.
 
-> **Not:** Pil bilgisini dışarı vermeyen ya da protokolü henüz çözülmemiş cihazlar listede "Pil okunamıyor" olarak görünür. Şu an buna Compx klavye alıcıları ve Razer Barracuda X kulaklık dahildir.
+> **Not:** Pil bilgisini dışarı vermeyen ya da protokolü henüz çözülmemiş cihazlar listede "Pil okunamıyor" olarak görünür. Şu an buna Razer Barracuda X kulaklık dahildir.
 
 ## 📄 Lisans
 
