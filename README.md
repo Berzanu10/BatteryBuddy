@@ -31,6 +31,8 @@ pip install -r requirements.txt
 pythonw BatteryBuddy.pyw
 ```
 
+Çift tıklama hiçbir şey açmıyorsa `.pyw` dosya ilişkilendirmeniz bozuk olabilir. O durumda hedefi `pythonw.exe` (tam yoluyla), argümanı `BatteryBuddy.pyw` olan bir kısayol oluşturun; simge için `assets/icon.ico` kullanılabilir.
+
 ## 📋 Gereksinimler
 
 - Windows 10/11
