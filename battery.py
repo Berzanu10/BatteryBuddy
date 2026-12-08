@@ -20,6 +20,7 @@ import hid
 
 import compx
 import gamepads
+import razer_headset
 
 CACHE_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BatteryBuddy", "cache.json"
@@ -127,6 +128,8 @@ def _hid_devices() -> List[dict]:
             "name": sony or _clean_name(name, dtype),
             "compx_path": compx_paths.get(pid) if is_compx else None,
             "sony_path": g["pad_path"] if sony else None,
+            "razer_path": razer_headset.find_path()
+                          if (vid, pid) == (razer_headset.VID, razer_headset.PID) else None,
         })
     return result
 
@@ -174,6 +177,29 @@ def _pnp_cached() -> List[dict]:
     return _pnp_state["result"]
 
 
+# Each headset query briefly re-routes the receiver, so poll it rarely.
+HEADSET_INTERVAL = 300
+_headset_state: Dict[str, dict] = {}
+
+
+def _headset(key: str, path: bytes, cache: Dict[str, dict]):
+    state = _headset_state.setdefault(key, {"ts": 0.0, "status": "sleeping"})
+    if time.time() - state["ts"] >= HEADSET_INTERVAL:
+        state["ts"] = time.time()
+        reading = razer_headset.read_battery(path)
+        if reading is None:
+            state["status"] = "unsupported"
+        elif "percent" in reading:
+            cache[key] = {**reading, "ts": time.time()}
+            state["status"] = "ok"
+        else:
+            state["status"] = "sleeping"
+    cached = cache.get(key)
+    if not cached:
+        return state["status"], None, None, False
+    return state["status"], cached["percent"], cached["ts"], cached.get("charging", False)
+
+
 def get_all_devices() -> List[DeviceInfo]:
     with _lock:
         cache = _load_cache()
@@ -199,6 +225,9 @@ def get_all_devices() -> List[DeviceInfo]:
                     level, mv, seen = cached["percent"], cached["millivolts"], cached["ts"]
 
             charging = False
+            if d["razer_path"]:
+                status, level, seen, charging = _headset(key, d["razer_path"], cache)
+
             if d["sony_path"]:
                 sony = gamepads.sony_battery(d["sony_path"], d["pid"])
                 if sony:

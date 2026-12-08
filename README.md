@@ -9,6 +9,7 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 
 - 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin (yüzde + voltaj) ve klavyelerin pilini okur
 - 💤 Fare uykudayken son okunan değeri ve ne zaman okunduğunu gösterir
+- 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur (5 dakikada bir)
 - 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
 - 📌 Sağ altta tray ikonu: en düşük pil yüzdesini gösterir, üzerine gelince tüm cihazları listeler
@@ -47,7 +48,9 @@ Cihazlar `hidapi` ile bulunur; isimler ve türler (fare, klavye, kulaklık) ciha
 
 **Bluetooth cihazlar:** Windows'un `DEVPKEY_Device_BatteryLevel` özelliği arka planda okunur.
 
-> **Not:** Pil bilgisini dışarı vermeyen ya da protokolü henüz çözülmemiş cihazlar listede "Pil okunamıyor" olarak görünür. Şu an buna Razer Barracuda X kulaklık dahildir.
+**Razer Barracuda X (1532:0552):** Alıcının yönlendirmesi birkaç saniyeliğine kulaklığa çevrilir (`E1 01`), pil ve kablo durumu sorgulanır, yönlendirme her durumda geri alınır (`E1 00`). Bu yüzden kulaklık 5 dakikada bir sorgulanır. Protokol notları: [leag/razer-barracuda](https://github.com/leag/razer-barracuda/blob/main/docs/PROTOCOL.md). Detaylar [`razer_headset.py`](razer_headset.py) dosyasında.
+
+> **Not:** Pil bilgisini dışarı vermeyen cihazlar listede "Pil okunamıyor" ya da "Pil bildirmiyor" olarak görünür (örneğin kendini kablolu Xbox 360 kumandası olarak tanıtan 2.4GHz oyun kolları).
 
 ## 📄 Lisans
 
