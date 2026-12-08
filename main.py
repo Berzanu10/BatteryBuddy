@@ -4,10 +4,14 @@ Shows battery levels of connected wireless peripherals in a
 beautiful dark-themed UI with system tray support.
 """
 
-import os
-import sys
+import ctypes
+import json
 import threading
+
+import pystray
 import webview
+
+import tray
 from battery import get_all_devices
 
 HTML = r"""<!DOCTYPE html>
@@ -195,17 +199,22 @@ function renderDevices(devices) {
     let right, foot = '';
     if (has) {
       right = '<div class="battery-pct'+(d.status==='sleeping'?' stale':'')+'"><span style="color:'+textColor+'">'
-        + d.battery_level+'<span class="pct-sign">%</span></span></div>';
-      const left = d.status === 'sleeping' ? '\u{1F4A4} Uykuda · son okuma ' + ago(d.last_seen) : 'Canlı';
+        + (d.approximate?'~':'') + d.battery_level+'<span class="pct-sign">%</span></span></div>';
+      let left = d.status === 'sleeping' ? '\u{1F4A4} Uykuda · son okuma ' + ago(d.last_seen) : 'Canlı';
+      if (d.charging) left = '⚡ Şarj oluyor';
+      else if (d.approximate) left += ' · yaklaşık';
       const volts = d.millivolts ? (d.millivolts / 1000).toFixed(2) + ' V' : '';
       foot = '<div class="card-foot"><span>'+left+'</span><span>'+volts+'</span></div>';
     } else if (d.status === 'sleeping') {
       right = '<span class="pill">\u{1F4A4} Oynat, uyansın</span>';
+    } else if (d.status === 'wired') {
+      right = '<span class="pill">Pil bildirmiyor</span>';
     } else {
       right = '<span class="pill">Pil okunamıyor</span>';
     }
 
-    const cls = 'device-card' + (isLow?' low-battery':'') + (d.status==='unsupported'?' unsupported':'');
+    const dim = d.status === 'unsupported' || d.status === 'wired';
+    const cls = 'device-card' + (isLow?' low-battery':'') + (dim?' unsupported':'');
     html += '<div class="'+cls+'" style="animation-delay:'+i*0.08+'s">'
       + '<div class="device-top">'
       + '<div class="device-icon '+d.device_type+'">'+icon+'</div>'
@@ -232,70 +241,97 @@ async function refreshDevices() {
   }
 }
 
-window.addEventListener('pywebviewready', () => {
-  refreshDevices();
-  setInterval(refreshDevices, 30000);
-});
-
-// Fallback if pywebviewready doesn't fire within 3s
-setTimeout(() => {
-  if (window.pywebview && window.pywebview.api) {
-    refreshDevices();
-  }
-}, 3000);
+window.addEventListener('pywebviewready', () => refreshDevices());
 </script>
 </body>
 </html>"""
 
 
+REFRESH_SECONDS = 30
+
+
+class App:
+    def __init__(self):
+        self.window = None
+        self.icon = None
+        self.quitting = False
+        self.stop = threading.Event()
+        self.scan_lock = threading.Lock()
+
+    def scan(self) -> list:
+        with self.scan_lock:
+            try:
+                devices = [d.to_dict() for d in get_all_devices()]
+            except Exception:
+                devices = []
+        level, tooltip = tray.summarize(devices)
+        if self.icon:
+            self.icon.icon = tray.render_icon(level)
+            self.icon.title = tooltip
+        return devices
+
+    def loop(self):
+        while not self.stop.wait(REFRESH_SECONDS):
+            devices = self.scan()
+            try:
+                self.window.evaluate_js(f"renderDevices({json.dumps(devices)})")
+            except Exception:
+                pass
+
+    def show(self, *_):
+        self.window.show()
+        self.window.restore()
+
+    def quit(self, *_):
+        self.quitting = True
+        self.stop.set()
+        self.icon.stop()
+        self.window.destroy()
+
+    def on_closing(self):
+        if self.quitting:
+            return True
+        self.window.hide()
+        return False
+
+    def start_tray(self):
+        if self.icon:
+            return
+        self.icon = pystray.Icon(
+            "BatteryBuddy", tray.render_icon(None), "BatteryBuddy",
+            menu=pystray.Menu(
+                pystray.MenuItem("Göster", self.show, default=True),
+                pystray.MenuItem("Şimdi yenile", lambda *_: threading.Thread(target=self.scan, daemon=True).start()),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Çıkış", self.quit),
+            ),
+        )
+        threading.Thread(target=self.icon.run, daemon=True).start()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+
 class BatteryAPI:
+    def __init__(self, app: App):
+        self._app = app
+
     def get_devices(self):
-        try:
-            devices = get_all_devices()
-            return [d.to_dict() for d in devices]
-        except Exception as e:
-            return []
+        return self._app.scan()
 
 
-def create_tray_icon(window):
-    try:
-        import pystray
-        from PIL import Image, ImageDraw
-    except ImportError:
-        return None
-
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([8, 16, 56, 48], radius=6, fill=(124, 92, 252), outline=(200, 180, 255), width=2)
-    draw.rounded_rectangle([56, 24, 60, 40], radius=2, fill=(124, 92, 252))
-    draw.rounded_rectangle([14, 22, 38, 42], radius=3, fill=(74, 222, 128))
-
-    def on_show(icon, item):
-        window.show()
-        window.restore()
-
-    def on_quit(icon, item):
-        icon.stop()
-        window.destroy()
-
-    icon = pystray.Icon(
-        "BatteryBuddy", img, "BatteryBuddy",
-        menu=pystray.Menu(
-            pystray.MenuItem("Goster", on_show, default=True),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Cikis", on_quit),
-        ),
-    )
-    threading.Thread(target=icon.run, daemon=True).start()
-    return icon
+def already_running() -> bool:
+    global _mutex
+    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "BatteryBuddy.SingleInstance")
+    return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
 
 
 def main():
-    api = BatteryAPI()
-    window = webview.create_window(
+    if already_running():
+        return
+    app = App()
+    app.window = webview.create_window(
         "BatteryBuddy",
         html=HTML,
-        js_api=api,
+        js_api=BatteryAPI(app),
         width=420,
         height=560,
         resizable=True,
@@ -303,24 +339,12 @@ def main():
         background_color="#0d0d1a",
         text_select=False,
     )
-
-    tray_icon = None
-
-    def on_shown():
-        nonlocal tray_icon
-        try:
-            tray_icon = create_tray_icon(window)
-        except Exception:
-            pass
-
-    window.events.shown += on_shown
+    app.window.events.closing += app.on_closing
+    app.window.events.shown += app.start_tray
     webview.start(debug=False)
-
-    if tray_icon:
-        try:
-            tray_icon.stop()
-        except Exception:
-            pass
+    app.stop.set()
+    if app.icon:
+        app.icon.stop()
 
 
 if __name__ == "__main__":
