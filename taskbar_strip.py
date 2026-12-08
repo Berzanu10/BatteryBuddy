@@ -6,6 +6,7 @@ so this is a borderless, tool window kept on top of the taskbar.
 
 import ctypes
 import threading
+import time
 import tkinter as tk
 from ctypes import wintypes as w
 
@@ -14,7 +15,13 @@ import tray
 u = ctypes.windll.user32
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_APPWINDOW = 0x80, 0x08000000, 0x40000
-HWND_TOPMOST = -1
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+GW_HWNDPREV = 3
+GWLP_HWNDPARENT = -8
+u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+u.SetWindowLongPtrW.argtypes = [w.HWND, ctypes.c_int, ctypes.c_ssize_t]
+u.GetWindow.restype = w.HWND
+u.GetWindow.argtypes = [w.HWND, ctypes.c_uint]
 SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x2, 0x1, 0x10
 BOLT = ""
 GRAY = "#9a9aa5"
@@ -32,6 +39,16 @@ def _rect(hwnd):
 
 def _hex(rgb):
     return "#%02x%02x%02x" % rgb
+
+
+def _is_above(other, hwnd) -> bool:
+    """True if `other` is higher than `hwnd` in the z-order."""
+    h = u.GetWindow(hwnd, GW_HWNDPREV)
+    while h:
+        if h == other:
+            return True
+        h = u.GetWindow(h, GW_HWNDPREV)
+    return False
 
 
 def _fullscreen_app() -> bool:
@@ -94,6 +111,7 @@ class TaskbarStrip:
         ex = u.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
         u.SetWindowLongW(self.hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW)
         self.shown = None
+        self.owner = None
         self._tick()
         root.mainloop()
 
@@ -152,11 +170,20 @@ class TaskbarStrip:
                 if self.shown is not True:
                     self.root.deiconify()
                     self.shown = True
-                u.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-                self._blink = not self._blink
+                if self.owner != taskbar:
+                    # Clicking the taskbar lifts it over other topmost windows, and while
+                    # it has focus Windows will not let us climb back. An owned window is
+                    # always kept above its owner, so let the taskbar own the strip.
+                    # Re-done when Explorer restarts and the taskbar gets a new handle.
+                    u.SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, taskbar)
+                    self.owner = taskbar
+                if _is_above(taskbar, self.hwnd):
+                    flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                    u.SetWindowPos(self.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+                    u.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+                self._blink = int(time.time() * 2) % 2 == 0
                 for bolt in self.bolts:
                     bolt.configure(fg=CHARGING if self._blink else CHARGING_DIM)
         except Exception:
             pass
-        self.root.after(1000, self._tick)
+        self.root.after(300, self._tick)
