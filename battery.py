@@ -85,56 +85,40 @@ def get_friendly_name(name: str, vid: str, pid: str) -> str:
 PS_SCRIPT = r"""
 $results = @()
 $seen = @{}
-
-Get-PnpDevice -PresentOnly | Where-Object {
+$allDevs = Get-PnpDevice -PresentOnly | Where-Object {
     $_.Status -eq 'OK' -and
     ($_.Class -eq 'Mouse' -or $_.Class -eq 'Keyboard' -or $_.Class -eq 'HIDClass' -or $_.Class -eq 'Bluetooth') -and
     $_.InstanceId -match 'HID\\VID_|BTHLE'
-} | ForEach-Object {
-    $vid = ''
-    $pid = ''
-    if ($_.InstanceId -match 'VID_([0-9A-Fa-f]{4})') { $vid = $Matches[1] }
-    if ($_.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $pid = $Matches[1] }
-
-    if ($vid -eq '' -or $pid -eq '') { return }
-
-    $key = "$vid`:$pid`:$($_.Class)"
-    if ($seen.ContainsKey($key)) { return }
-    $seen[$key] = $true
-
-    $battery = $null
-
-    # Try direct battery property
+}
+$batteryCache = @{}
+foreach ($d in $allDevs) {
     try {
-        $bp = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction Stop
-        if ($bp.Data -ne $null -and $bp.Type -ne 'Empty') { $battery = [int]$bp.Data }
+        $bp = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction Stop
+        if ($bp.Data -ne $null -and $bp.Type -ne 'Empty') {
+            $devVid = ''; $devPid = ''
+            if ($d.InstanceId -match 'VID_([0-9A-Fa-f]{4})') { $devVid = $Matches[1] }
+            if ($d.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $devPid = $Matches[1] }
+            $batteryCache["$devVid`:$devPid"] = [int]$bp.Data
+        }
     } catch {}
-
-    # Try sibling devices with same VID:PID for battery
-    if ($battery -eq $null) {
-        $siblings = Get-PnpDevice -PresentOnly | Where-Object {
-            $_.InstanceId -match "VID_$vid" -and $_.InstanceId -match "PID_$pid" -and $_.Status -eq 'OK'
-        }
-        foreach ($sib in $siblings) {
-            try {
-                $bp = Get-PnpDeviceProperty -InstanceId $sib.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction Stop
-                if ($bp.Data -ne $null -and $bp.Type -ne 'Empty') {
-                    $battery = [int]$bp.Data
-                    break
-                }
-            } catch {}
-        }
-    }
-
+}
+foreach ($d in $allDevs) {
+    $devVid = ''; $devPid = ''
+    if ($d.InstanceId -match 'VID_([0-9A-Fa-f]{4})') { $devVid = $Matches[1] }
+    if ($d.InstanceId -match 'PID_([0-9A-Fa-f]{4})') { $devPid = $Matches[1] }
+    if ($devVid -eq '' -or $devPid -eq '') { continue }
+    $key = "$devVid`:$devPid`:$($d.Class)"
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    $battery = $batteryCache["$devVid`:$devPid"]
     $results += @{
-        Name = $_.FriendlyName
+        Name = $d.FriendlyName
         Battery = $battery
-        Class = $_.Class
-        VID = $vid.ToUpper()
-        PID = $pid.ToUpper()
+        Class = $d.Class
+        VID = $devVid.ToUpper()
+        PID = $devPid.ToUpper()
     }
 }
-
 $results | ConvertTo-Json -Depth 3 -Compress
 """
 
@@ -142,32 +126,43 @@ $results | ConvertTo-Json -Depth 3 -Compress
 def scan_devices() -> List[DeviceInfo]:
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", PS_SCRIPT],
+            ["powershell", "-NoProfile", "-Command",
+             "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + PS_SCRIPT],
             capture_output=True, text=True, timeout=15,
+            encoding="utf-8", errors="replace",
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        raw = result.stdout.strip()
+        raw = result.stdout.strip() if result.stdout else ""
         if not raw:
             return []
         data = json.loads(raw)
         if isinstance(data, dict):
             data = [data]
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, OSError):
         return []
 
-    seen_keys = set()
-    devices = []
+    grouped: dict[str, list] = {}
     for item in data:
         vid = item.get("VID", "")
         pid = item.get("PID", "")
         key = f"{vid}:{pid}"
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
+        grouped.setdefault(key, []).append(item)
 
-        raw_name = item.get("Name", "Unknown Device")
-        device_class = item.get("Class", "")
-        battery = item.get("Battery")
+    devices = []
+    for key, items in grouped.items():
+        typed = [i for i in items if i.get("Class") in ("Mouse", "Keyboard")]
+        best = typed[0] if typed else items[0]
+
+        vid = best.get("VID", "")
+        pid = best.get("PID", "")
+        raw_name = best.get("Name", "Unknown Device")
+        device_class = best.get("Class", "")
+        battery = best.get("Battery")
+        if battery is None:
+            for i in items:
+                if i.get("Battery") is not None:
+                    battery = i["Battery"]
+                    break
 
         friendly = get_friendly_name(raw_name, vid, pid)
         dtype = classify_device_type(raw_name, device_class)
