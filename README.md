@@ -12,7 +12,7 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 - 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur (5 dakikada bir)
 - 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
-- 📌 Sağ altta tray ikonu: en düşük pil yüzdesini gösterir, üzerine gelince tüm cihazları listeler
+- 📌 Sağ altta her cihaz için ayrı ikon: cihaz simgesi + pil yüzdesi (seviyeye göre renkli, uyurken gri)
 - 🎨 Karanlık temalı, animasyonlu arayüz; pencere kapatılınca tray'de çalışmaya devam eder
 - 🔄 Her 30 saniyede otomatik güncelleme
 
