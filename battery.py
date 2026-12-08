@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 import hid
 
 import compx
+import gamepads
 
 CACHE_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BatteryBuddy", "cache.json"
@@ -40,11 +41,13 @@ class DeviceInfo:
     name: str
     device_type: str
     battery_level: Optional[int]
-    status: str  # "ok" | "sleeping" | "unsupported"
+    status: str  # "ok" | "sleeping" | "unsupported" | "wired"
     millivolts: Optional[int]
     last_seen: Optional[float]
     vendor_id: str
     product_id: str
+    approximate: bool = False
+    charging: bool = False
 
     def to_dict(self):
         return asdict(self)
@@ -92,30 +95,38 @@ def _hid_devices() -> List[dict]:
     grouped: Dict[tuple, dict] = {}
     for d in hid.enumerate():
         key = (d["vendor_id"], d["product_id"])
-        g = grouped.setdefault(key, {"name": "", "usages": set(), "iface0": set()})
+        g = grouped.setdefault(key, {"name": "", "usages": set(), "iface0": set(),
+                                     "xinput": False, "pad_path": None})
         if d["product_string"] and not g["name"]:
             g["name"] = d["product_string"]
         usage = (d["usage_page"], d["usage"])
         g["usages"].add(usage)
         if d["interface_number"] in (0, -1):
             g["iface0"].add(usage)
+        if b"IG_" in d["path"].upper():
+            g["xinput"] = True
+        if usage in ((0x01, 0x04), (0x01, 0x05)):
+            g["pad_path"] = d["path"]
 
     compx_paths = compx.find_paths()
     result = []
     for (vid, pid), g in grouped.items():
         name = g["name"]
-        if "update" in name.lower():
+        if g["xinput"] or "update" in name.lower():
             continue
         if not any(page < 0xFF00 for page, _ in g["usages"]):
             continue
         is_compx = vid == compx.COMPX_VID
-        if not (is_compx or any(h in name.lower() for h in WIRELESS_HINTS)):
+        is_pad = g["pad_path"] is not None
+        if not (is_compx or is_pad or any(h in name.lower() for h in WIRELESS_HINTS)):
             continue
         dtype = _classify(name, g["usages"], g["iface0"])
+        sony = gamepads.sony_name(pid) if vid == gamepads.SONY_VID else None
         result.append({
             "vid": vid, "pid": pid, "type": dtype,
-            "name": _clean_name(name, dtype),
+            "name": sony or _clean_name(name, dtype),
             "compx_path": compx_paths.get(pid) if is_compx else None,
+            "sony_path": g["pad_path"] if sony else None,
         })
     return result
 
@@ -187,10 +198,25 @@ def get_all_devices() -> List[DeviceInfo]:
                 if cached:
                     level, mv, seen = cached["percent"], cached["millivolts"], cached["ts"]
 
+            charging = False
+            if d["sony_path"]:
+                sony = gamepads.sony_battery(d["sony_path"], d["pid"])
+                if sony:
+                    level, charging, seen, status = sony["percent"], sony["charging"], time.time(), "ok"
+
             devices.append(DeviceInfo(
                 name=d["name"], device_type=d["type"], battery_level=level,
                 status=status, millivolts=mv, last_seen=seen,
                 vendor_id=f"{d['vid']:04X}", product_id=f"{d['pid']:04X}",
+                charging=charging,
+            ))
+
+        for pad in gamepads.xinput_controllers():
+            devices.append(DeviceInfo(
+                name=pad["name"], device_type="gamepad", battery_level=pad["battery_level"],
+                status="wired" if pad["wired"] else "ok", millivolts=None,
+                last_seen=time.time(), vendor_id="", product_id="",
+                approximate=True,
             ))
 
         for p in _pnp_cached():
@@ -203,7 +229,7 @@ def get_all_devices() -> List[DeviceInfo]:
 
         _save_cache(cache)
 
-    order = {"ok": 0, "sleeping": 1, "unsupported": 2}
+    order = {"ok": 0, "sleeping": 1, "wired": 2, "unsupported": 3}
     devices.sort(key=lambda x: (order[x.status], x.name))
     return devices
 
