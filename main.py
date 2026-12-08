@@ -7,9 +7,11 @@ beautiful dark-themed UI with system tray support.
 import ctypes
 import json
 import threading
+import zlib
 
 import pystray
 import webview
+from pystray._util import win32
 
 import tray
 from battery import get_all_devices
@@ -248,15 +250,35 @@ window.addEventListener('pywebviewready', () => refreshDevices());
 
 
 REFRESH_SECONDS = 30
+APP_ICON_KEY = "app"
+
+
+class StableIcon(pystray.Icon):
+    """pystray icon with a fixed tray ID, so Windows remembers it across restarts."""
+
+    def __init__(self, key: str, *args, **kwargs):
+        self._uid = zlib.crc32(key.encode()) & 0x7FFFFFFF
+        super().__init__(*args, **kwargs)
+
+    def _message(self, code, flags, **kwargs):
+        win32.Shell_NotifyIcon(code, win32.NOTIFYICONDATAW(
+            cbSize=ctypes.sizeof(win32.NOTIFYICONDATAW),
+            hWnd=self._hwnd, hID=self._uid, uFlags=flags, **kwargs))
+
+
+def device_key(d: dict) -> str:
+    return f"{d['vendor_id']}:{d['product_id']}:{d['name']}"
 
 
 class App:
     def __init__(self):
         self.window = None
-        self.icon = None
+        self.icons = {}
+        self.started = False
         self.quitting = False
         self.stop = threading.Event()
         self.scan_lock = threading.Lock()
+        self.tray_lock = threading.Lock()
 
     def scan(self) -> list:
         with self.scan_lock:
@@ -264,11 +286,43 @@ class App:
                 devices = [d.to_dict() for d in get_all_devices()]
             except Exception:
                 devices = []
-        level, tooltip = tray.summarize(devices)
-        if self.icon:
-            self.icon.icon = tray.render_icon(level)
-            self.icon.title = tooltip
+        if self.started and not self.quitting:
+            self.sync_tray(devices)
         return devices
+
+    def menu(self):
+        return pystray.Menu(
+            pystray.MenuItem("Göster", self.show, default=True),
+            pystray.MenuItem("Şimdi yenile", lambda *_: threading.Thread(target=self.scan, daemon=True).start()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Çıkış", self.quit),
+        )
+
+    def sync_tray(self, devices: list):
+        wanted = {device_key(d): d for d in devices} or {APP_ICON_KEY: None}
+        with self.tray_lock:
+            for key in [k for k in self.icons if k not in wanted]:
+                self.icons.pop(key).stop()
+            for key, d in wanted.items():
+                if d is None:
+                    image, title = tray.render_app(), "BatteryBuddy"
+                else:
+                    stale = d["status"] == "sleeping"
+                    image = tray.render_device(d["device_type"], d["battery_level"], stale)
+                    title = tray.tooltip(d)
+                icon = self.icons.get(key)
+                if icon is None:
+                    icon = StableIcon(key, f"BatteryBuddy {key}", image, title, menu=self.menu())
+                    self.icons[key] = icon
+                    threading.Thread(target=icon.run, daemon=True).start()
+                else:
+                    icon.icon, icon.title = image, title
+
+    def stop_tray(self):
+        with self.tray_lock:
+            for icon in self.icons.values():
+                icon.stop()
+            self.icons.clear()
 
     def loop(self):
         while not self.stop.wait(REFRESH_SECONDS):
@@ -285,7 +339,7 @@ class App:
     def quit(self, *_):
         self.quitting = True
         self.stop.set()
-        self.icon.stop()
+        self.stop_tray()
         self.window.destroy()
 
     def on_closing(self):
@@ -295,18 +349,10 @@ class App:
         return False
 
     def start_tray(self):
-        if self.icon:
+        if self.started:
             return
-        self.icon = pystray.Icon(
-            "BatteryBuddy", tray.render_icon(None), "BatteryBuddy",
-            menu=pystray.Menu(
-                pystray.MenuItem("Göster", self.show, default=True),
-                pystray.MenuItem("Şimdi yenile", lambda *_: threading.Thread(target=self.scan, daemon=True).start()),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Çıkış", self.quit),
-            ),
-        )
-        threading.Thread(target=self.icon.run, daemon=True).start()
+        self.started = True
+        threading.Thread(target=self.scan, daemon=True).start()
         threading.Thread(target=self.loop, daemon=True).start()
 
 
@@ -343,8 +389,7 @@ def main():
     app.window.events.shown += app.start_tray
     webview.start(debug=False)
     app.stop.set()
-    if app.icon:
-        app.icon.stop()
+    app.stop_tray()
 
 
 if __name__ == "__main__":
