@@ -18,6 +18,10 @@ HWND_TOPMOST = -1
 SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x2, 0x1, 0x10
 BOLT = ""
 GRAY = "#9a9aa5"
+CHARGING = "#facc15"
+CHARGING_DIM = "#8a7210"
+DEVICE_COLORS = {"headset": "#c084fc", "keyboard": "#60a5fa", "mouse": "#f472b6",
+                 "gamepad": "#fb923c", "peripheral": "#2dd4bf"}
 
 
 def _rect(hwnd):
@@ -47,11 +51,18 @@ class TaskbarStrip:
         self.on_click = on_click
         self.menu_items = menu_items  # [(label, callback) or None for separator]
         self._pending = []
+        self._shown_view = None
+        self.bolts = []
+        self._blink = False
         self._stop = False
         threading.Thread(target=self._run, daemon=True).start()
 
     def update(self, devices: list):
-        self._pending = list(devices)
+        view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "status", "charging")}
+                for d in devices]
+        if view != self._shown_view:
+            self._shown_view = view
+            self._pending = view
 
     def stop(self):
         self._stop = True
@@ -93,21 +104,28 @@ class TaskbarStrip:
             child.destroy()
         glyph_font = ("Segoe Fluent Icons", -round(height * 0.40))
         text_font = ("Segoe UI Semibold", -round(height * 0.38))
-        small = ("Segoe Fluent Icons", -round(height * 0.24))
+        bolt_font = ("Segoe Fluent Icons", -round(height * 0.32))
+        self.bolts = []
         for d in devices:
             level = d["battery_level"]
+            sleeping = d["status"] == "sleeping"
             if level is None:
                 text, color = "–", GRAY
             else:
                 text = f"%{level}"
-                color = GRAY if d["status"] == "sleeping" else _hex(tray._level_color(level))
+                color = GRAY if sleeping else _hex(tray._level_color(level))
+            if d.get("charging"):
+                color = CHARGING
+            glyph_color = GRAY if sleeping else DEVICE_COLORS.get(d["device_type"], self.fg)
             cell = tk.Frame(self.frame, bg=self.key)
             cell.pack(side="left", padx=(0, round(height * 0.3)))
             parts = [tk.Label(cell, text=tray.GLYPHS.get(d["device_type"], tray.GLYPHS["peripheral"]),
-                              font=glyph_font, fg=self.fg, bg=self.key),
+                              font=glyph_font, fg=glyph_color, bg=self.key),
                      tk.Label(cell, text=text, font=text_font, fg=color, bg=self.key)]
             if d.get("charging"):
-                parts.append(tk.Label(cell, text=BOLT, font=small, fg="#facc15", bg=self.key))
+                bolt = tk.Label(cell, text=BOLT, font=bolt_font, fg=CHARGING, bg=self.key)
+                parts.append(bolt)
+                self.bolts.append(bolt)
             parts[0].pack(side="left", padx=(0, 3))
             for p in parts[1:]:
                 p.pack(side="left")
@@ -140,6 +158,9 @@ class TaskbarStrip:
                     self.shown = True
                 u.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                self._blink = not self._blink
+                for bolt in self.bolts:
+                    bolt.configure(fg=CHARGING if self._blink else CHARGING_DIM)
         except Exception:
             pass
         self.root.after(1000, self._tick)

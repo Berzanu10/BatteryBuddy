@@ -177,27 +177,19 @@ def _pnp_cached() -> List[dict]:
     return _pnp_state["result"]
 
 
-# Each headset query briefly re-routes the receiver, so poll it rarely.
-HEADSET_INTERVAL = 300
-_headset_state: Dict[str, dict] = {}
-
-
-def _headset(key: str, path: bytes, cache: Dict[str, dict]):
-    state = _headset_state.setdefault(key, {"ts": 0.0, "status": "sleeping"})
-    if time.time() - state["ts"] >= HEADSET_INTERVAL:
-        state["ts"] = time.time()
-        reading = razer_headset.read_battery(path)
-        if reading is None:
-            state["status"] = "unsupported"
-        elif "percent" in reading:
-            cache[key] = {**reading, "ts": time.time()}
-            state["status"] = "ok"
-        else:
-            state["status"] = "sleeping"
+def _headset(key: str, cache: Dict[str, dict]):
+    """The headset monitor listens continuously; merge its live state with the disk cache."""
+    s = razer_headset.monitor().snapshot()
+    if s["percent"] is not None:
+        prev = cache.get(key, {})
+        if prev.get("percent") != s["percent"] or prev.get("charging") != s["charging"] or prev.get("ts") != s["ts"]:
+            cache[key] = {"percent": s["percent"], "millivolts": None,
+                          "charging": bool(s["charging"]), "ts": s["ts"]}
     cached = cache.get(key)
+    status = "ok" if s["link"] == 1 and cached else "sleeping"
     if not cached:
-        return state["status"], None, None, False
-    return state["status"], cached["percent"], cached["ts"], cached.get("charging", False)
+        return status, None, None, False
+    return status, cached["percent"], cached["ts"], status == "ok" and cached.get("charging", False)
 
 
 def get_all_devices() -> List[DeviceInfo]:
@@ -221,12 +213,15 @@ def get_all_devices() -> List[DeviceInfo]:
                 else:
                     status = "sleeping"
                 cached = cache.get(key)
+                charging = False
                 if cached:
                     level, mv, seen = cached["percent"], cached["millivolts"], cached["ts"]
+                    charging = status == "ok" and cached.get("charging", False)
+            else:
+                charging = False
 
-            charging = False
             if d["razer_path"]:
-                status, level, seen, charging = _headset(key, d["razer_path"], cache)
+                status, level, seen, charging = _headset(key, cache)
 
             if d["sony_path"]:
                 sony = gamepads.sony_battery(d["sony_path"], d["pid"])

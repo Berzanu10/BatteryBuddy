@@ -5,7 +5,7 @@ Both protocols live on the receiver's vendor HID interface (usage page 0xFF02).
 
 Mouse receivers use a 16-byte report 0x08, checksum = 0x55 - sum:
   -> 08 04 00.. <sum>          (battery)
-  <- 08 04 00 00 00 02 <pct> 01 <mV hi> <mV lo> ...
+  <- 08 04 00 00 00 02 <pct> <charging> <mV hi> <mV lo> ...
 
 Keyboard receivers use a 19-byte report 0x13, checksum = sum:
   -> 13 07 01 00.. <sum>       (presence)   <- 13 07 01 00 01 <online> ...
@@ -85,7 +85,8 @@ def _read_mouse(dev) -> dict:
     for _ in range(2):
         r = _request(dev, _mouse_packet(0x04), 0x08, 0x04, 0.75)
         if r and len(r) >= 10 and r[6] <= 100:
-            return {"percent": r[6], "millivolts": (r[8] << 8) | r[9]}
+            # r[7] was 01 while the mouse was on its cable and 00 off it.
+            return {"percent": r[6], "millivolts": (r[8] << 8) | r[9], "charging": r[7] == 1}
     return {}
 
 

@@ -251,7 +251,7 @@ window.addEventListener('pywebviewready', () => refreshDevices());
 </html>"""
 
 
-REFRESH_SECONDS = 30
+REFRESH_SECONDS = 10
 APP_ICON_KEY = "app"
 
 
