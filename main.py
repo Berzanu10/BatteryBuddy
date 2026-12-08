@@ -6,6 +6,7 @@ beautiful dark-themed UI with system tray support.
 
 import ctypes
 import json
+import sys
 import threading
 import zlib
 
@@ -356,6 +357,8 @@ def already_running() -> bool:
 def main():
     if already_running():
         return
+    # --tray: start with only the taskbar strip; the window opens from it on click.
+    tray_only = "--tray" in sys.argv
     app = App()
     app.window = webview.create_window(
         "BatteryBuddy",
@@ -367,10 +370,10 @@ def main():
         min_size=(350, 400),
         background_color="#0d0d1a",
         text_select=False,
+        hidden=tray_only,
     )
     app.window.events.closing += app.on_closing
-    app.window.events.shown += app.start_tray
-    webview.start(debug=False)
+    webview.start(app.start_tray, debug=False)
     app.stop.set()
     app.stop_tray()
 

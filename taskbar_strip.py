@@ -58,8 +58,10 @@ class TaskbarStrip:
         threading.Thread(target=self._run, daemon=True).start()
 
     def update(self, devices: list):
+        # Only devices that are connected right now: "ok" (answering) or "wired"
+        # (a pad that is present but reports no battery, shown as its glyph alone).
         view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "status", "charging")}
-                for d in devices]
+                for d in devices if d["status"] in ("ok", "wired")]
         if view != self._shown_view:
             self._shown_view = view
             self._pending = view
@@ -108,20 +110,14 @@ class TaskbarStrip:
         self.bolts = []
         for d in devices:
             level = d["battery_level"]
-            sleeping = d["status"] == "sleeping"
-            if level is None:
-                text, color = "–", GRAY
-            else:
-                text = f"%{level}"
-                color = GRAY if sleeping else _hex(tray._level_color(level))
-            if d.get("charging"):
-                color = CHARGING
-            glyph_color = GRAY if sleeping else DEVICE_COLORS.get(d["device_type"], self.fg)
+            color = CHARGING if d.get("charging") else (_hex(tray._level_color(level)) if level is not None else GRAY)
+            glyph_color = DEVICE_COLORS.get(d["device_type"], self.fg)
             cell = tk.Frame(self.frame, bg=self.key)
             cell.pack(side="left", padx=(0, round(height * 0.3)))
             parts = [tk.Label(cell, text=tray.GLYPHS.get(d["device_type"], tray.GLYPHS["peripheral"]),
-                              font=glyph_font, fg=glyph_color, bg=self.key),
-                     tk.Label(cell, text=text, font=text_font, fg=color, bg=self.key)]
+                              font=glyph_font, fg=glyph_color, bg=self.key)]
+            if level is not None:
+                parts.append(tk.Label(cell, text=f"%{level}", font=text_font, fg=color, bg=self.key))
             if d.get("charging"):
                 bolt = tk.Label(cell, text=BOLT, font=bolt_font, fg=CHARGING, bg=self.key)
                 parts.append(bolt)

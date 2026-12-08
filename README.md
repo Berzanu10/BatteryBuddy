@@ -12,7 +12,7 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 - 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur (5 dakikada bir)
 - 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
-- 📌 Görev çubuğunda, saatin solunda her cihaz için simge + pil yüzdesi (seviyeye göre renkli, uyurken gri, şarjdayken ⚡). Tıklayınca pencere açılır, sağ tıklayınca menü. Tam ekran oyunlarda gizlenir.
+- 📌 Görev çubuğunda, saatin solunda o an bağlı her cihaz için renkli simge + pil yüzdesi (şarjdayken sarı ve yanıp sönen ⚡). Kapanan cihaz kaybolur, bağlanan gelir; pil bildirmeyen oyun kolu yalnızca simgesiyle görünür. Tıklayınca pencere açılır, sağ tıklayınca menü. Tam ekran oyunlarda gizlenir.
 - 🎨 Karanlık temalı, animasyonlu arayüz; pencere kapatılınca tray'de çalışmaya devam eder
 - 🔄 Her 30 saniyede otomatik güncelleme
 
@@ -33,6 +33,15 @@ pythonw BatteryBuddy.pyw
 ```
 
 Çift tıklama hiçbir şey açmıyorsa `.pyw` dosya ilişkilendirmeniz bozuk olabilir. O durumda hedefi `pythonw.exe` (tam yoluyla), argümanı `BatteryBuddy.pyw` olan bir kısayol oluşturun; simge için `assets/icon.ico` kullanılabilir.
+
+### Windows açılışında başlatma
+
+`--tray` argümanıyla pencere açılmadan, yalnızca görev çubuğu şeridiyle başlar. Bunun için *Başlangıç* klasörüne (`Win+R` → `shell:startup`) hedefi şu olan bir kısayol koyun:
+
+```n"<python klasörü>\pythonw.exe" "<repo>\BatteryBuddy.pyw" --tray
+```
+
+Kapatmak için kısayolu silmeniz yeterli.
 
 ## 📋 Gereksinimler
 
