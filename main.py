@@ -8,14 +8,14 @@ import os
 import sys
 import threading
 import webview
-from battery import scan_devices
+from battery import get_all_devices
 
 
 class BatteryAPI:
     """Exposes battery data to the JavaScript frontend."""
 
     def get_devices(self):
-        devices = scan_devices()
+        devices = get_all_devices()
         return [d.to_dict() for d in devices]
 
 

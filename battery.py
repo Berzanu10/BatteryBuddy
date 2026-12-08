@@ -179,8 +179,48 @@ def scan_devices() -> List[DeviceInfo]:
     return devices
 
 
+def _merge_hid_battery(devices: List[DeviceInfo]) -> List[DeviceInfo]:
+    try:
+        from razer import scan_razer_devices, RAZER_VID
+    except ImportError:
+        return devices
+
+    razer_devs = scan_razer_devices()
+    razer_map = {}
+    for rd in razer_devs:
+        key = f"{rd['vendor_id']}:{rd['product_id']}"
+        razer_map[key] = rd
+
+    for dev in devices:
+        key = f"{dev.vendor_id}:{dev.product_id}"
+        if key in razer_map:
+            rd = razer_map.pop(key)
+            if rd["battery_level"] is not None:
+                dev.battery_level = rd["battery_level"]
+            if rd["name"] and "Device" not in rd["name"]:
+                dev.name = rd["name"]
+
+    for rd in razer_map.values():
+        devices.append(DeviceInfo(
+            name=rd["name"],
+            device_type=rd["device_type"],
+            battery_level=rd["battery_level"],
+            is_connected=True,
+            vendor_id=rd["vendor_id"],
+            product_id=rd["product_id"],
+        ))
+
+    return devices
+
+
+def get_all_devices() -> List[DeviceInfo]:
+    devices = scan_devices()
+    devices = _merge_hid_battery(devices)
+    return devices
+
+
 if __name__ == "__main__":
-    devs = scan_devices()
+    devs = get_all_devices()
     for d in devs:
         print(f"{d.name} ({d.device_type}) - Battery: {d.battery_level}%"
               if d.battery_level is not None
