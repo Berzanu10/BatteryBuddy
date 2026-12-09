@@ -9,12 +9,12 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 
 - 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin (yüzde + voltaj) ve klavyelerin pilini okur
 - 💤 Fare uykudayken son okunan değeri ve ne zaman okunduğunu gösterir
-- 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur (5 dakikada bir)
+- 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur; alıcıyı sürekli dinler, açma/kapama ve şarja takma anında görünür
 - 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir
 - 📌 Görev çubuğunda, saatin solunda o an bağlı her cihaz için renkli simge + pil yüzdesi (şarjdayken sarı ve yanıp sönen ⚡). Kapanan kulaklık kaybolur, bağlanan cihaz gelir; uyuyan fare/klavye son değeriyle kalır (uykuda pil harcamaz, uyanınca 5 sn içinde güncellenir); pil bildirmeyen oyun kolu yalnızca simgesiyle görünür. Tıklayınca pencere açılır, sağ tıklayınca menü. Tam ekran oyunlarda gizlenir.
 - 🎨 Karanlık temalı, animasyonlu arayüz; pencere kapatılınca tray'de çalışmaya devam eder
-- 🔄 Her 30 saniyede otomatik güncelleme
+- 🔄 Her 5 saniyede otomatik güncelleme
 
 > **Not:** Menü için ayrıca tek bir tray ikonu vardır; Windows 11 onu `^` menüsüne saklayabilir, bu normaldir. Pil bilgisi görev çubuğundaki şeritte görünür.
 
@@ -38,7 +38,8 @@ pythonw BatteryBuddy.pyw
 
 `--tray` argümanıyla pencere açılmadan, yalnızca görev çubuğu şeridiyle başlar. Bunun için *Başlangıç* klasörüne (`Win+R` → `shell:startup`) hedefi şu olan bir kısayol koyun:
 
-```n"<python klasörü>\pythonw.exe" "<repo>\BatteryBuddy.pyw" --tray
+```
+"<python klasörü>\pythonw.exe" "<repo>\BatteryBuddy.pyw" --tray
 ```
 
 Kapatmak için kısayolu silmeniz yeterli.
@@ -59,7 +60,7 @@ Cihazlar `hidapi` ile bulunur; isimler ve türler (fare, klavye, kulaklık) ciha
 
 **Bluetooth cihazlar:** Windows'un `DEVPKEY_Device_BatteryLevel` özelliği arka planda okunur.
 
-**Razer Barracuda X (1532:0552):** Alıcının yönlendirmesi birkaç saniyeliğine kulaklığa çevrilir (`E1 01`), pil ve kablo durumu sorgulanır, yönlendirme her durumda geri alınır (`E1 00`). Bu yüzden kulaklık 5 dakikada bir sorgulanır. Protokol notları: [leag/razer-barracuda](https://github.com/leag/razer-barracuda/blob/main/docs/PROTOCOL.md). Detaylar [`razer_headset.py`](razer_headset.py) dosyasında.
+**Razer Barracuda X (1532:0552):** Alıcının yönlendirmesi birkaç saniyeliğine kulaklığa çevrilir (`E1 01`), pil ve kablo durumu sorgulanır, yönlendirme her durumda geri alınır (`E1 00`). Alıcı pil ve kablo değişikliklerini kendiliğinden bildirdiği için uygulama onu sürekli dinler; yönlendirmeli sorgu yalnızca açılışta, kulaklık yeniden bağlandığında ve 15 dakikada bir yapılır. Bağlantı durumu (`E3`, yönlendirme gerektirmez) 10 saniyede bir kontrol edilir. Protokol notları: [leag/razer-barracuda](https://github.com/leag/razer-barracuda/blob/main/docs/PROTOCOL.md). Detaylar [`razer_headset.py`](razer_headset.py) dosyasında.
 
 > **Not:** Pil bilgisini dışarı vermeyen cihazlar listede "Pil okunamıyor" ya da "Pil bildirmiyor" olarak görünür (örneğin kendini kablolu Xbox 360 kumandası olarak tanıtan 2.4GHz oyun kolları).
 
