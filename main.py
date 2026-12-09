@@ -6,6 +6,9 @@ beautiful dark-themed UI with system tray support.
 
 import ctypes
 import json
+import logging
+import logging.handlers
+import os
 import sys
 import threading
 import zlib
@@ -17,7 +20,20 @@ from pystray._util import win32
 from taskbar_strip import TaskbarStrip
 
 import tray
-from battery import get_all_devices
+from battery import CACHE_PATH, get_all_devices
+
+log = logging.getLogger("batterybuddy")
+
+
+def setup_logging():
+    # pythonw has no console, so errors would vanish without a file.
+    os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(
+        os.path.join(os.path.dirname(CACHE_PATH), "batterybuddy.log"), maxBytes=256_000, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    threading.excepthook = lambda a: log.error("thread %s died", a.thread.name if a.thread else "?", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
 
 HTML = r"""<!DOCTYPE html>
 <html lang="tr">
@@ -252,7 +268,7 @@ window.addEventListener('pywebviewready', () => refreshDevices());
 </html>"""
 
 
-REFRESH_SECONDS = 10
+REFRESH_SECONDS = 5
 APP_ICON_KEY = "app"
 
 
@@ -278,6 +294,8 @@ class App:
         self.quitting = False
         self.stop = threading.Event()
         self.scan_lock = threading.Lock()
+        self.last_devices = []
+        self.missing = {}
 
     def refresh_async(self, *_):
         threading.Thread(target=self.scan, daemon=True).start()
@@ -285,13 +303,42 @@ class App:
     def scan(self) -> list:
         with self.scan_lock:
             try:
-                devices = [d.to_dict() for d in get_all_devices()]
+                devices = self.bridge_gaps([d.to_dict() for d in get_all_devices()])
+                self.log_changes(devices)
+                self.last_devices = devices
             except Exception:
-                devices = []
+                # Keep showing the last good result instead of blanking the strip.
+                log.exception("scan failed")
+                devices = self.last_devices
         if self.started and not self.quitting:
-            self.strip.update(devices)
-            self.icon.title = ("\n".join(tray.tooltip(d) for d in devices) or "BatteryBuddy")[:127]
+            try:
+                self.strip.update(devices)
+                self.icon.title = ("\n".join(tray.tooltip(d) for d in devices) or "BatteryBuddy")[:127]
+            except Exception:
+                log.exception("tray update failed")
         return devices
+
+    def bridge_gaps(self, devices: list) -> list:
+        """HID enumeration sometimes skips a present device for one scan; keep it
+        until it is missing twice in a row so the strip does not flicker."""
+        names = {d["name"] for d in devices}
+        kept = []
+        for d in self.last_devices:
+            if d["name"] in names:
+                self.missing.pop(d["name"], None)
+            elif self.missing.get(d["name"], 0) < 1:
+                self.missing[d["name"]] = self.missing.get(d["name"], 0) + 1
+                kept.append(d)
+            else:
+                self.missing.pop(d["name"], None)
+        return devices + kept
+
+    def log_changes(self, devices: list):
+        state = lambda ds: {d["name"]: (d["status"], d["battery_level"], d["charging"], d["connected"]) for d in ds}
+        old, new = state(self.last_devices), state(devices)
+        for name in old.keys() | new.keys():
+            if old.get(name) != new.get(name):
+                log.info("%s: %s -> %s", name, old.get(name), new.get(name))
 
     def stop_tray(self):
         if self.strip:
@@ -300,12 +347,13 @@ class App:
             self.icon.stop()
 
     def loop(self):
+        # Nothing may end this loop but quitting: a dead loop means a frozen strip.
         while not self.stop.wait(REFRESH_SECONDS):
-            devices = self.scan()
             try:
+                devices = self.scan()
                 self.window.evaluate_js(f"renderDevices({json.dumps(devices)})")
             except Exception:
-                pass
+                log.exception("refresh loop")
 
     def show(self, *_):
         self.window.show()
@@ -359,6 +407,8 @@ def main():
         return
     # --tray: start with only the taskbar strip; the window opens from it on click.
     tray_only = "--tray" in sys.argv
+    setup_logging()
+    log.info("started (tray_only=%s)", tray_only)
     app = App()
     app.window = webview.create_window(
         "BatteryBuddy",

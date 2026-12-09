@@ -75,10 +75,10 @@ class TaskbarStrip:
         threading.Thread(target=self._run, daemon=True).start()
 
     def update(self, devices: list):
-        # Only devices that are connected right now: "ok" (answering) or "wired"
-        # (a pad that is present but reports no battery, shown as its glyph alone).
-        view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "status", "charging")}
-                for d in devices if d["status"] in ("ok", "wired")]
+        # Only devices that are connected: answering, asleep behind a plugged-in receiver,
+        # or "wired" (a pad that reports no battery, shown as its glyph alone).
+        view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "charging")}
+                for d in devices if d["status"] != "unsupported" and d.get("connected", True)]
         if view != self._shown_view:
             self._shown_view = view
             self._pending = view

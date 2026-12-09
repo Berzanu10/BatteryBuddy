@@ -49,6 +49,7 @@ class DeviceInfo:
     product_id: str
     approximate: bool = False
     charging: bool = False
+    connected: bool = True  # still worth showing on the taskbar strip
 
     def to_dict(self):
         return asdict(self)
@@ -220,19 +221,26 @@ def get_all_devices() -> List[DeviceInfo]:
             else:
                 charging = False
 
+            # A Compx mouse stops answering after about a minute idle. Asleep it draws
+            # almost nothing, so its last reading stays valid; keep it while the
+            # receiver is plugged in and a reading exists.
+            connected = status == "ok" or seen is not None
+
             if d["razer_path"]:
                 status, level, seen, charging = _headset(key, cache)
+                connected = status == "ok"  # the receiver reports the link outright
 
             if d["sony_path"]:
                 sony = gamepads.sony_battery(d["sony_path"], d["pid"])
                 if sony:
                     level, charging, seen, status = sony["percent"], sony["charging"], time.time(), "ok"
+                    connected = True
 
             devices.append(DeviceInfo(
                 name=d["name"], device_type=d["type"], battery_level=level,
                 status=status, millivolts=mv, last_seen=seen,
                 vendor_id=f"{d['vid']:04X}", product_id=f"{d['pid']:04X}",
-                charging=charging,
+                charging=charging, connected=connected,
             ))
 
         for pad in gamepads.xinput_controllers():
