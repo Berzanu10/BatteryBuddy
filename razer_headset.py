@@ -14,15 +14,19 @@ Replies and notifications arrive as input reports:
 The receiver pushes battery and cable frames on its own when they change, so a
 monitor thread keeps the interface open and listens. A full query needs the
 receiver's route switched to the headset (E1 01, always restored with E1 00);
-that is done only on start, when the headset (re)connects, and rarely otherwise.
+that is done only on start and when the headset (re)connects, never periodically,
+because switching the route can briefly interrupt the headset's audio and mic.
 The link check (E3) does not touch the route and is polled often.
 """
 
+import logging
 import threading
 import time
 from typing import Optional
 
 import hid
+
+log = logging.getLogger(__name__)
 
 VID, PID = 0x1532, 0x0552
 VENDOR_PAGE = 0xFF00
@@ -31,7 +35,6 @@ LINK, ROUTE = 0xE3, 0xE1
 BATTERY, CABLE = 0x21, 0x2A
 
 LINK_POLL = 10         # seconds between E3 link checks
-FULL_QUERY = 15 * 60   # seconds between route-switching queries while connected
 
 
 def find_path() -> Optional[bytes]:
@@ -100,6 +103,7 @@ class HeadsetMonitor:
         if self._state["link"] != 1:
             return
         before = self._state["ts"]
+        log.info("headset: route-switching query (E1 01 .. E1 00)")
         try:
             self._send(dev, CTRL, [2, ROUTE, 0x01])
             self._pump(dev, 0.5)
@@ -122,14 +126,13 @@ class HeadsetMonitor:
             try:
                 dev.open_path(path)
                 dev.set_nonblocking(True)
-                last_link = last_full = 0.0
+                last_link = 0.0
                 while True:
-                    now = time.time()
-                    if self._want_full or (self._state["link"] == 1 and now - last_full > FULL_QUERY):
+                    if self._want_full:
                         self._want_full = False
                         self._full_query(dev)
-                        last_full = last_link = time.time()
-                    elif now - last_link > LINK_POLL:
+                        last_link = time.time()
+                    elif time.time() - last_link > LINK_POLL:
                         self._link_check(dev)
                         last_link = time.time()
                     self._pump(dev, 0.5)

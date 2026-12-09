@@ -61,7 +61,7 @@ Cihazlar `hidapi` ile bulunur; isimler ve türler (fare, klavye, kulaklık) ciha
 
 **Bluetooth cihazlar:** Windows'un `DEVPKEY_Device_BatteryLevel` özelliği arka planda okunur.
 
-**Razer Barracuda X (1532:0552):** Alıcının yönlendirmesi birkaç saniyeliğine kulaklığa çevrilir (`E1 01`), pil ve kablo durumu sorgulanır, yönlendirme her durumda geri alınır (`E1 00`). Alıcı pil ve kablo değişikliklerini kendiliğinden bildirdiği için uygulama onu sürekli dinler; yönlendirmeli sorgu yalnızca açılışta, kulaklık yeniden bağlandığında ve 15 dakikada bir yapılır. Bağlantı durumu (`E3`, yönlendirme gerektirmez) 10 saniyede bir kontrol edilir. Protokol notları: [leag/razer-barracuda](https://github.com/leag/razer-barracuda/blob/main/docs/PROTOCOL.md). Detaylar [`razer_headset.py`](razer_headset.py) dosyasında.
+**Razer Barracuda X (1532:0552):** Alıcının yönlendirmesi birkaç saniyeliğine kulaklığa çevrilir (`E1 01`), pil ve kablo durumu sorgulanır, yönlendirme her durumda geri alınır (`E1 00`). Alıcı pil ve kablo değişikliklerini kendiliğinden bildirdiği için uygulama onu sürekli dinler; yönlendirmeli sorgu yalnızca açılışta ve kulaklık yeniden bağlandığında yapılır; yönlendirme değişimi ses ve mikrofonda kısa kesintiye yol açabildiği için periyodik sorgu yapılmaz. Bağlantı durumu (`E3`, yönlendirme gerektirmez) 10 saniyede bir kontrol edilir. Protokol notları: [leag/razer-barracuda](https://github.com/leag/razer-barracuda/blob/main/docs/PROTOCOL.md). Detaylar [`razer_headset.py`](razer_headset.py) dosyasında.
 
 > **Not:** Pil bilgisini dışarı vermeyen cihazlar listede "Pil okunamıyor" ya da "Pil bildirmiyor" olarak görünür (örneğin kendini kablolu Xbox 360 kumandası olarak tanıtan 2.4GHz oyun kolları).
 
