@@ -9,6 +9,7 @@ Kablosuz cihazlarınızın pil seviyelerini gösteren şirin bir Windows masaüs
 
 - 🖱️ 2.4GHz dongle ile bağlanan Compx çipli farelerin (yüzde + voltaj) ve klavyelerin pilini okur
 - 💤 Fare uykudayken son okunan değeri ve ne zaman okunduğunu gösterir
+- 🎯 Farenin %5'lik adımlarla bildirdiği değeri voltajdan 1'er 1'er inceltir. Voltaj→yüzde eğrisi farenin kendi adımlarından öğrenilir; tahmin farenin değerinin üstüne çıkmaz, bir adım altına inmez. Yeterli veri olana kadar ve şarjdan sonraki 10 dakika farenin kendi değeri gösterilir. Karşılaştırma için `%LOCALAPPDATA%\BatteryBuddy\voltage_log.csv` tutulur.
 - 🎧 Razer Barracuda X (2022, alıcı 1532:0552) kulaklığın pilini ve şarj kablosu durumunu okur; alıcıyı sürekli dinler, açma/kapama ve şarja takma anında görünür
 - 🎮 Oyun kollarını otomatik algılar: DualSense / DualShock 4 (yüzde + şarj durumu), Xbox / XInput kumandalar (yaklaşık seviye)
 - 🎧 Bluetooth cihazların Windows'a bildirdiği pil seviyesini de gösterir

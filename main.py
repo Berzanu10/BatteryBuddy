@@ -213,18 +213,20 @@ function renderDevices(devices) {
     const icon = ICONS[d.device_type] || ICONS.peripheral;
     const typeLabel = TYPE_LABELS[d.device_type] || TYPE_LABELS.peripheral;
     const has = d.battery_level !== null;
-    const color = getBatteryColor(d.battery_level);
-    const textColor = getBatteryTextColor(d.battery_level);
-    const isLow = has && d.battery_level <= 15;
+    const shown = d.estimate != null ? d.estimate : d.battery_level;
+    const color = getBatteryColor(shown);
+    const textColor = getBatteryTextColor(shown);
+    const isLow = has && shown <= 15;
 
     let right, foot = '';
     if (has) {
       right = '<div class="battery-pct'+(d.status==='sleeping'?' stale':'')+'"><span style="color:'+textColor+'">'
-        + (d.approximate?'~':'') + d.battery_level+'<span class="pct-sign">%</span></span></div>';
+        + (d.approximate?'~':'') + shown+'<span class="pct-sign">%</span></span></div>';
       let left = d.status === 'sleeping' ? '\u{1F4A4} Uykuda · son okuma ' + ago(d.last_seen) : 'Canlı';
       if (d.charging) left = '⚡ Şarj oluyor';
       else if (d.approximate) left += ' · yaklaşık';
-      const volts = d.millivolts ? (d.millivolts / 1000).toFixed(2) + ' V' : '';
+      let volts = d.millivolts ? (d.millivolts / 1000).toFixed(2) + ' V' : '';
+      if (d.estimate != null) volts = 'cihaz: %' + d.battery_level + ' · ' + volts;
       foot = '<div class="card-foot"><span>'+left+'</span><span>'+volts+'</span></div>';
     } else if (d.status === 'sleeping') {
       right = '<span class="pill">\u{1F4A4} Oynat, uyansın</span>';
@@ -242,7 +244,7 @@ function renderDevices(devices) {
       + '<div class="device-info"><div class="device-name" title="'+escapeHtml(d.name)+'">'+escapeHtml(d.name)+'</div>'
       + '<div class="device-type"><span class="connected-badge"><span class="status-dot"></span>'+typeLabel+'</span></div></div>'
       + right + '</div>'
-      + '<div class="battery-bar-container"><div class="battery-bar '+color+'" style="width:'+(has?d.battery_level:0)+'%"></div></div>'
+      + '<div class="battery-bar-container"><div class="battery-bar '+color+'" style="width:'+(has?shown:0)+'%"></div></div>'
       + foot + '</div>';
   });
   html += '</div>';

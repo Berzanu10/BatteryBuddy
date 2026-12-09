@@ -21,10 +21,12 @@ import hid
 import compx
 import gamepads
 import razer_headset
+from estimate import VoltageEstimator
 
 CACHE_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BatteryBuddy", "cache.json"
 )
+_estimator = VoltageEstimator(os.path.dirname(CACHE_PATH))
 
 WIRELESS_HINTS = ("2.4", "wireless", "receiver", "dongle", "hyperspeed",
                   "lightspeed", "slipstream", "bluetooth")
@@ -50,6 +52,7 @@ class DeviceInfo:
     approximate: bool = False
     charging: bool = False
     connected: bool = True  # still worth showing on the taskbar strip
+    estimate: Optional[int] = None  # finer percent from voltage, within the firmware's 5% step
 
     def to_dict(self):
         return asdict(self)
@@ -200,14 +203,18 @@ def get_all_devices() -> List[DeviceInfo]:
 
         for d in _hid_devices():
             key = f"{d['vid']:04X}:{d['pid']:04X}"
-            level = mv = seen = None
+            level = mv = seen = est = None
             status = "unsupported"
 
             reading = compx.read_battery(d["compx_path"]) if d["compx_path"] else None
             if reading is not None:
                 cached = cache.get(key)
                 if "percent" in reading:
-                    cache[key] = {**reading, "ts": time.time()}
+                    est = None
+                    if reading.get("millivolts"):
+                        est = _estimator.update(key, reading["percent"], reading["millivolts"],
+                                                reading.get("charging", False))
+                    cache[key] = {**reading, "estimate": est, "ts": time.time()}
                     status = "ok"
                 elif reading.get("busy") and cached:
                     status = "ok"
@@ -217,6 +224,7 @@ def get_all_devices() -> List[DeviceInfo]:
                 charging = False
                 if cached:
                     level, mv, seen = cached["percent"], cached["millivolts"], cached["ts"]
+                    est = cached.get("estimate")
                     charging = status == "ok" and cached.get("charging", False)
             else:
                 charging = False
@@ -240,7 +248,7 @@ def get_all_devices() -> List[DeviceInfo]:
                 name=d["name"], device_type=d["type"], battery_level=level,
                 status=status, millivolts=mv, last_seen=seen,
                 vendor_id=f"{d['vid']:04X}", product_id=f"{d['pid']:04X}",
-                charging=charging, connected=connected,
+                charging=charging, connected=connected, estimate=est,
             ))
 
         for pad in gamepads.xinput_controllers():

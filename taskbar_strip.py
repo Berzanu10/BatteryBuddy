@@ -77,7 +77,7 @@ class TaskbarStrip:
     def update(self, devices: list):
         # Only devices that are connected: answering, asleep behind a plugged-in receiver,
         # or "wired" (a pad that reports no battery, shown as its glyph alone).
-        view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "charging")}
+        view = [{k: d.get(k) for k in ("name", "device_type", "battery_level", "estimate", "charging")}
                 for d in devices if d["status"] != "unsupported" and d.get("connected", True)]
         if view != self._shown_view:
             self._shown_view = view
@@ -127,7 +127,8 @@ class TaskbarStrip:
         bolt_font = ("Segoe Fluent Icons", -round(height * 0.32))
         self.bolts = []
         for d in devices:
-            level = d["battery_level"]
+            # The voltage estimate when there is one; it stays inside the firmware's 5% step.
+            level = d["estimate"] if d.get("estimate") is not None else d["battery_level"]
             color = CHARGING if d.get("charging") else (_hex(tray._level_color(level)) if level is not None else GRAY)
             glyph_color = DEVICE_COLORS.get(d["device_type"], self.fg)
             cell = tk.Frame(self.frame, bg=self.key)
