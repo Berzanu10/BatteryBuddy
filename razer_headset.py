@@ -26,7 +26,7 @@ from typing import Optional
 
 import hid
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("batterybuddy.headset")  # child of the app logger, so it reaches the log file
 
 VID, PID = 0x1532, 0x0552
 VENDOR_PAGE = 0xFF00
