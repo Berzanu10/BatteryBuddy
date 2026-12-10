@@ -182,15 +182,22 @@ def _pnp_cached() -> List[dict]:
 
 
 def _headset(key: str, cache: Dict[str, dict]):
-    """The headset monitor listens continuously; merge its live state with the disk cache."""
+    """The headset monitor only listens, so it knows link and percent only after the receiver
+    reports a change. Until then the last values saved in the disk cache stand in."""
     s = razer_headset.monitor().snapshot()
+    prev = cache.get(key, {})
+    new = dict(prev)
     if s["percent"] is not None:
-        prev = cache.get(key, {})
-        if prev.get("percent") != s["percent"] or prev.get("charging") != s["charging"] or prev.get("ts") != s["ts"]:
-            cache[key] = {"percent": s["percent"], "millivolts": None,
-                          "charging": bool(s["charging"]), "ts": s["ts"]}
+        new.update(percent=s["percent"], millivolts=None, ts=s["ts"])
+    if s["charging"] is not None:
+        new["charging"] = bool(s["charging"])
+    if s["link"] is not None:
+        new["link"] = s["link"]
+    if "percent" in new and new != prev:
+        cache[key] = new
     cached = cache.get(key)
-    status = "ok" if s["link"] == 1 and cached else "sleeping"
+    link = s["link"] if s["link"] is not None else (cached or {}).get("link")
+    status = "ok" if link == 1 and cached else "sleeping"
     if not cached:
         return status, None, None, False
     return status, cached["percent"], cached["ts"], status == "ok" and cached.get("charging", False)
